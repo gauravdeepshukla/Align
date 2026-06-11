@@ -1,8 +1,12 @@
 package com.example
 
 import android.os.Bundle
+import android.net.Uri
+import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -1514,6 +1518,39 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
     var showExportDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let {
+            try {
+                context.contentResolver.openInputStream(it)?.use { inputStream ->
+                    val bytes = inputStream.readBytes()
+                    viewModel.uploadProfilePhoto(bytes)
+                }
+            } catch (e: Exception) {
+                Log.e("ProfileScreen", "Error reading photo bytes", e)
+            }
+        }
+    }
+
+    val resumePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let {
+            val fileName = getFileName(context, it) ?: "resume.pdf"
+            try {
+                context.contentResolver.openInputStream(it)?.use { inputStream ->
+                    val bytes = inputStream.readBytes()
+                    viewModel.uploadResumeFile(fileName, bytes)
+                }
+            } catch (e: Exception) {
+                Log.e("ProfileScreen", "Error reading resume bytes", e)
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -1549,25 +1586,66 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            // High-end Profile Monogram with dynamic user gradient
+                            // High-end Profile Monogram with dynamic user gradient and edit overlay
                             Box(
                                 modifier = Modifier
                                     .size(64.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.radialGradient(
-                                            listOf(PrimaryNeon, BackgroundDark)
-                                        )
-                                    )
-                                    .border(1.dp, BorderNeon, CircleShape),
-                                contentAlignment = Alignment.Center
+                                    .clickable {
+                                        photoPickerLauncher.launch("image/*")
+                                    }
+                                    .testTag("upload_photo_button")
                             ) {
-                                Text(
-                                    text = "GS",
-                                    color = Color.White,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .background(Brush.radialGradient(listOf(PrimaryNeon, BackgroundDark)))
+                                        .border(2.dp, PrimaryNeon, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (viewModel.myImageUrl != "avatar" && viewModel.myImageUrl.startsWith("http")) {
+                                        coil.compose.AsyncImage(
+                                            model = viewModel.myImageUrl,
+                                            contentDescription = "Profile Photo",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                    } else {
+                                        val initials = if (viewModel.myName.isNotBlank()) {
+                                            val parts = viewModel.myName.trim().split(" ")
+                                            if (parts.size >= 2) {
+                                                "${parts[0].firstOrNull() ?: ""}${parts[1].firstOrNull() ?: ""}".uppercase()
+                                            } else {
+                                                "${viewModel.myName.firstOrNull() ?: ""}".uppercase()
+                                            }
+                                        } else {
+                                            "GS"
+                                        }
+                                        Text(
+                                            text = initials,
+                                            color = Color.White,
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                // Edit badge icon overlay
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(PrimaryNeon)
+                                        .border(1.dp, Color.Black, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Upload Profile Photo",
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
                             }
 
                             Spacer(modifier = Modifier.width(16.dp))
@@ -1655,6 +1733,7 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
                                         if (isEditing) {
                                             viewModel.myHeadline = inputHeadline
                                             viewModel.myBio = inputBio
+                                            viewModel.saveProfileStateToCloud()
                                         } else {
                                             inputHeadline = viewModel.myHeadline
                                             inputBio = viewModel.myBio
@@ -1713,6 +1792,206 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
                             
                             Text("Core Craft Biography", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Text(text = viewModel.myBio, color = TextPrimary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 4.dp))
+                        }
+                    }
+                }
+            }
+
+            item {
+                // Resume Secure Cabinet
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = SurfaceDark,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, BorderNeon)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Resume Icon",
+                                    tint = PrimaryNeon,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "RESUME SECURE CABINET",
+                                    color = TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        if (viewModel.isUploadingFile) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                CircularProgressIndicator(color = PrimaryNeon, modifier = Modifier.size(24.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = viewModel.uploadStatusMessage ?: "Processing file...",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        } else {
+                            if (viewModel.myResumeUrl.isNotBlank()) {
+                                // Resume exists
+                                Column {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(BackgroundDark)
+                                            .border(1.dp, BorderNeon, RoundedCornerShape(8.dp))
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Uploaded",
+                                                tint = PrimaryNeon,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column {
+                                                Text(
+                                                    text = viewModel.myResumeName.ifBlank { "resume_document.pdf" },
+                                                    color = TextPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Access secure cryptographic document link",
+                                                    color = TextSecondary,
+                                                    fontSize = 10.sp
+                                                )
+                                            }
+                                        }
+                                        
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            // View Resume
+                                            IconButton(
+                                                onClick = {
+                                                    try {
+                                                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(viewModel.myResumeUrl))
+                                                        context.startActivity(intent)
+                                                    } catch (e: Exception) {
+                                                        Log.e("ProfileScreen", "Failed to open resume URL", e)
+                                                    }
+                                                },
+                                                modifier = Modifier.size(36.dp).testTag("view_resume_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Search,
+                                                    contentDescription = "View Resume",
+                                                    tint = PrimaryNeon,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+
+                                            // Re-upload
+                                            IconButton(
+                                                onClick = {
+                                                    resumePickerLauncher.launch("*/*")
+                                                },
+                                                modifier = Modifier.size(36.dp).testTag("upload_resume_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = "Replace Resume",
+                                                    tint = TextSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+
+                                    // Direct viewing / simulation of the verified qualifications
+                                    Button(
+                                        onClick = {
+                                            // Open direct link
+                                            try {
+                                                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(viewModel.myResumeUrl))
+                                                context.startActivity(intent)
+                                            } catch (e: Exception) {
+                                                Log.e("ProfileScreen", "Failed to open resume URL", e)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon, contentColor = Color.Black),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.fillMaxWidth().height(40.dp).testTag("view_resume_main_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("VIEW CURRENT DEPLOYED RESUME", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                    }
+                                }
+                            } else {
+                                // No resume uploaded
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "No cryptographic career resume uploaded yet.",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(bottom = 12.dp)
+                                    )
+                                    
+                                    Button(
+                                        onClick = {
+                                            resumePickerLauncher.launch("*/*")
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon, contentColor = Color.Black),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.fillMaxWidth().height(42.dp).testTag("upload_resume_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("UPLOAD SECURE PDF / DOCX", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                    }
+                                }
+                            }
+                        }
+
+                        viewModel.uploadStatusMessage?.let { msg ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = msg,
+                                color = if (msg.contains("failed", true)) PinkNeon else PrimaryNeon,
+                                fontSize = 10.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
                 }
@@ -1825,6 +2104,15 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
                         )
                         
                         Spacer(modifier = Modifier.height(16.dp))
+
+                        Button(
+                            onClick = { viewModel.logoutUser() },
+                            colors = ButtonDefaults.buttonColors(containerColor = BorderNeon, contentColor = Color.White),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().height(40.dp).padding(bottom = 8.dp).testTag("sign_out_button")
+                        ) {
+                            Text("SECURE SIGN OUT", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2002,14 +2290,9 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
 
                 Button(
                     onClick = {
-                        viewModel.onboardingPassed = false
-                        viewModel.onboardingStep = 0
-                        viewModel.myName = "Gaurav Shukla"
-                        viewModel.myEmail = "demo@example.com"
-                        viewModel.termsAgreed = false
-                        viewModel.userInputOtpCode = ""
-                        viewModel.generatedOtpCode = ""
-                        showDeleteConfirm = false
+                        viewModel.deleteAccountPurge {
+                            showDeleteConfirm = false
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PinkNeon, contentColor = Color.White),
                     shape = RoundedCornerShape(10.dp),
@@ -2172,4 +2455,29 @@ fun MatchOverlay(
             }
         }
     }
+}
+
+fun getFileName(context: android.content.Context, uri: android.net.Uri): String? {
+    var result: String? = null
+    if (uri.scheme == "content") {
+        val cursor = context.contentResolver.query(uri, null, null, null, null)
+        try {
+            if (cursor != null && cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index != -1) {
+                    result = cursor.getString(index)
+                }
+            }
+        } finally {
+            cursor?.close()
+        }
+    }
+    if (result == null) {
+        result = uri.path
+        val cut = result?.lastIndexOf('/')
+        if (cut != null && cut != -1) {
+            result = result?.substring(cut + 1)
+        }
+    }
+    return result
 }

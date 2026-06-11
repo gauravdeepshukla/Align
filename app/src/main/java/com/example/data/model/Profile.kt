@@ -26,5 +26,7 @@ data class Profile(
     val city: String = "",
     val country: String = "",
     val area: String = "",
-    val email: String = ""
+    val email: String = "",
+    val resumeUrl: String = "",
+    val resumeName: String = ""
 )

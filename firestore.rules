@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions for secure context evaluations
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+
+    // Role-based helper checks (claims injected into JWT via custom Firebase Auth claims)
+    function isRecruiter() {
+      return isAuthenticated() && request.auth.token.role == 'recruiter';
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (request.auth.token.role == 'admin' || request.auth.token.admin == true);
+    }
+
+    // --- PROFILES / USERS COLLECTION ---
+    // Users profile data is keyed by their authentication UID
+    match /profiles/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isOwner(userId);
+      allow update: if isAuthenticated() && isOwner(userId) && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'verified']));
+      allow delete: if isAuthenticated() && (isOwner(userId) || isAdmin());
+    }
+
+    // --- RECRUITERS COLLECTION ---
+    match /recruiters/{recruiterId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && (isOwner(recruiterId) || isAdmin());
+    }
+
+    // --- JOBS COLLECTION ---
+    match /jobs/{jobId} {
+      // Candidates can search, read and apply. Recruiters and Admins manage postings.
+      allow read: if isAuthenticated();
+      allow create: if isRecruiter() || isAdmin();
+      allow update, delete: if isAuthenticated() && (resource.data.recruiterId == request.auth.uid || isAdmin());
+    }
+
+    // --- COMPANIES COLLECTION ---
+    match /companies/{companyId} {
+      allow read: if isAuthenticated();
+      allow write: if isRecruiter() || isAdmin();
+    }
+
+    // --- FEED POSTS & COMMUNITY CONTENT ---
+    match /feedPosts/{postId} {
+      allow read: if isAuthenticated();
+      // Allow creation if they match their author ID in content
+      allow create: if isAuthenticated() && request.resource.data.authorId == request.auth.uid;
+      // Allow modification only if author or admin
+      allow update, delete: if isAuthenticated() && (resource.data.authorId == request.auth.uid || isAdmin());
+    }
+
+    // --- PRIVATE MESSAGES COLLECTION ---
+    match /messages/{messageId} {
+      // Ensure only sender or recipient in conversation can access, create, or modify messages
+      allow read, create: if isAuthenticated() && (request.auth.uid == request.resource.data.senderId || request.auth.uid == request.resource.data.recipientId);
+      allow update, delete: if isAuthenticated() && (resource.data.senderId == request.auth.uid || isAdmin());
+    }
+
+    // --- DEEP SWIPE MATCHES COLLECTION ---
+    match /matches/{matchId} {
+      // Checks both candidates are involved in the match mapping to prevent scraping/unauthorized snooping
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.userA || request.auth.uid == resource.data.userB);
+      allow write: if isAuthenticated() && (request.auth.uid == request.resource.data.userA || request.auth.uid == request.resource.data.userB);
+    }
+
+    // --- AUDIT LOGGING / MODERATION ACTIONS ---
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAuthenticated(); // To allow direct logging of malicious attempt blocks or crashes
+      allow update, delete: if false; // Audit records are immutable once constructed
+    }
+  }
+}

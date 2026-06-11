@@ -1,0 +1,61 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Helper checking authenticated state
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Helper ensuring content ownership
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+
+    // Helper checking file bounds (10MB MAX to optimize storage costs & prevent abuse)
+    function isValidSize(maxBytes) {
+      return request.resource.size < maxBytes;
+    }
+
+    // Helper for validating supported media/mime types
+    function isSupportedImage() {
+      return request.resource.contentType.matches('image/.*') && (
+        request.resource.contentType == 'image/png' || 
+        request.resource.contentType == 'image/jpeg' || 
+        request.resource.contentType == 'image/webp'
+      );
+    }
+
+    function isSupportedDocument() {
+      return request.resource.contentType == 'application/pdf' || 
+             request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+
+    // --- USER PROFILE PHOTOS ---
+    // Stored path: /profiles/{userId}/avatar.png (or .jpg, .webp)
+    match /profiles/{userId}/avatar {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && isOwner(userId) && isValidSize(5 * 1024 * 1024) && isSupportedImage();
+      allow delete: if isAuthenticated() && isOwner(userId);
+    }
+
+    // --- CANDIDATE PROFESSIONAL RESUMES ---
+    // Stored path: /profiles/{userId}/resumes/{resumeId}.pdf
+    match /profiles/{userId}/resumes/{resumeId} {
+      // Allowed for candidate owners, registered recruiters, and system admins
+      allow read: if isAuthenticated() && (
+        isOwner(userId) || 
+        request.auth.token.role == 'recruiter' || 
+        request.auth.token.role == 'admin'
+      );
+      allow write: if isAuthenticated() && isOwner(userId) && isValidSize(10 * 1024 * 1024) && isSupportedDocument();
+      allow delete: if isAuthenticated() && isOwner(userId);
+    }
+
+    // --- GENERAL PUBLIC LOGOS (fallback) ---
+    match /public/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAuthenticated() && request.auth.token.role == 'admin';
+    }
+  }
+}

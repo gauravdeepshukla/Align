@@ -15,7 +15,7 @@ import com.example.data.model.Profile
 import com.example.data.model.FeedPost
 import com.example.data.model.Company
 
-@Database(entities = [Profile::class, Message::class, Job::class, FeedPost::class, Company::class], version = 2, exportSchema = false)
+@Database(entities = [Profile::class, Message::class, Job::class, FeedPost::class, Company::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun profileDao(): ProfileDao
     abstract fun messageDao(): MessageDao

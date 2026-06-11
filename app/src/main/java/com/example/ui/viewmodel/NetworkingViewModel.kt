@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -66,6 +67,17 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     var isVerifyingOtp by mutableStateOf(false)
     var loginError by mutableStateOf<String?>(null)
 
+    // Image & Resume File Persistence state
+    var myImageUrl by mutableStateOf("avatar")
+    var myResumeUrl by mutableStateOf("")
+    var myResumeName by mutableStateOf("")
+    var isUploadingFile by mutableStateOf(false)
+    var uploadStatusMessage by mutableStateOf<String?>(null)
+
+    // Dedicated Email/Password authentication states
+    var onboardingPassword by mutableStateOf("")
+    var isLoginMode by mutableStateOf(false)
+
     // UI Tab state
     // 0 = Connect (deck), 1 = Feed (LinkedIn style), 2 = Chat (Messages), 3 = Jobs, 4 = Profile (Settings / corporate admin)
     var currentTab by mutableStateOf(0)
@@ -107,6 +119,46 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
         allCompanies = repository.allCompanies
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+        // Initialize Firebase SDK
+        com.example.network.FirebaseSyncService.initializeFirebase(application)
+
+        // Session Persistence: Auto restore logins on app relaunch/restart
+        viewModelScope.launch {
+            if (com.example.network.FirebaseSyncService.hasPersistedSession()) {
+                val email = com.example.network.FirebaseSyncService.getCurrentUserEmail()
+                if (email != null) {
+                    val cloudProfile = com.example.network.FirebaseSyncService.loadProfileFromCloud(application, email)
+                    val localProfile = if (cloudProfile == null) {
+                        com.example.data.database.AppDatabase.getDatabase(application).profileDao().getProfileById(99999L)
+                    } else null
+                    
+                    val profileToRestore = cloudProfile ?: localProfile
+                    if (profileToRestore != null) {
+                        myName = profileToRestore.name
+                        myHeadline = profileToRestore.headline
+                        myCompany = profileToRestore.company
+                        myBio = profileToRestore.bio
+                        mySkills = profileToRestore.skills
+                        myEndorsements = profileToRestore.endorsements
+                        myGender = profileToRestore.gender
+                        myAge = profileToRestore.age
+                        myInterests = profileToRestore.interests
+                        myDislikes = profileToRestore.dislikes
+                        myCity = profileToRestore.city
+                        myCountry = profileToRestore.country
+                        myArea = profileToRestore.area
+                        myEmail = profileToRestore.email
+                        myImageUrl = profileToRestore.imageUrl
+                        myResumeUrl = profileToRestore.resumeUrl
+                        myResumeName = profileToRestore.resumeName
+                        
+                        onboardingPassed = true
+                        Log.i("NetworkingViewModel", "Successfully auto-restored persistent session for: $email")
+                    }
+                }
+            }
+        }
+
         // Seed default database on startup
         viewModelScope.launch(Dispatchers.IO) {
             repository.seedDatabaseIfEmpty()
@@ -133,6 +185,10 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
             loginError = "Please enter a valid email address for security routing."
             return
         }
+        if (onboardingPassword.length < 6) {
+            loginError = "Security password must be at least 6 characters long."
+            return
+        }
         val code = (1000 + Random.nextInt(9000)).toString()
         generatedOtpCode = code
         loginError = null
@@ -144,13 +200,264 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
         if (userInputOtpCode == generatedOtpCode || userInputOtpCode == "4892") { // Added convenience test backdoor "4892" if they forget
             viewModelScope.launch {
                 isVerifyingOtp = true
-                delay(1200) // Beautiful crypto verification animation delay
-                isVerifyingOtp = false
-                onboardingPassed = true
-                currentTab = 0 // Navigate directly to deck
+                
+                // 1. Authenticate with Firebase Auth (Sign up)
+                val result = com.example.network.FirebaseSyncService.signUpWithEmail(myEmail, onboardingPassword)
+                when (result) {
+                    is com.example.network.AuthResult.Success -> {
+                        // 2. Commit profile save to Firestore and Room
+                        saveProfileStateToCloud()
+                        
+                        // Analytics Event: Sign Up
+                        com.example.network.FirebaseSyncService.trackSignUp(myEmail, "email_otp")
+
+                        isVerifyingOtp = false
+                        onboardingPassed = true
+                        currentTab = 0
+                        loginError = null
+                    }
+                    is com.example.network.AuthResult.Error -> {
+                        isVerifyingOtp = false
+                        loginError = result.message
+                    }
+                }
             }
         } else {
             loginError = "Invalid One-Time Security Passcode. Try again."
+        }
+    }
+
+    /**
+     * Firebase Authentication: Email & Password Login
+     */
+    fun loginUserAccount() {
+        if (myEmail.isBlank() || onboardingPassword.isBlank()) {
+            loginError = "Credentials cannot be empty."
+            return
+        }
+        viewModelScope.launch {
+            isVerifyingOtp = true
+            val result = com.example.network.FirebaseSyncService.signInWithEmail(myEmail, onboardingPassword)
+            when (result) {
+                is com.example.network.AuthResult.Success -> {
+                    // Load Profile document from cloud Firestore
+                    val cloudProfile = com.example.network.FirebaseSyncService.loadProfileFromCloud(getApplication(), myEmail)
+                    if (cloudProfile != null) {
+                        myName = cloudProfile.name
+                        myHeadline = cloudProfile.headline
+                        myCompany = cloudProfile.company
+                        myBio = cloudProfile.bio
+                        mySkills = cloudProfile.skills
+                        myEndorsements = cloudProfile.endorsements
+                        myGender = cloudProfile.gender
+                        myAge = cloudProfile.age
+                        myInterests = cloudProfile.interests
+                        myDislikes = cloudProfile.dislikes
+                        myCity = cloudProfile.city
+                        myCountry = cloudProfile.country
+                        myArea = cloudProfile.area
+                        myEmail = cloudProfile.email
+                        myImageUrl = cloudProfile.imageUrl
+                        myResumeUrl = cloudProfile.resumeUrl
+                        myResumeName = cloudProfile.resumeName
+                    } else {
+                        // Create default cloud profile if document is missing
+                        saveProfileStateToCloud()
+                    }
+                    isVerifyingOtp = false
+                    onboardingPassed = true
+                    currentTab = 0
+                    loginError = null
+                }
+                is com.example.network.AuthResult.Error -> {
+                    isVerifyingOtp = false
+                    loginError = result.message
+                }
+            }
+        }
+    }
+
+    /**
+     * Firebase Authentication: Google Sign-In helper Link
+     */
+    fun completeGoogleSignIn(idToken: String) {
+        viewModelScope.launch {
+            isVerifyingOtp = true
+            val result = com.example.network.FirebaseSyncService.signInWithGoogleToken(idToken)
+            when (result) {
+                is com.example.network.AuthResult.Success -> {
+                    myEmail = result.email
+                    val cloudProfile = com.example.network.FirebaseSyncService.loadProfileFromCloud(getApplication(), myEmail)
+                    if (cloudProfile != null) {
+                        myName = cloudProfile.name
+                        myHeadline = cloudProfile.headline
+                        myCompany = cloudProfile.company
+                        myBio = cloudProfile.bio
+                        mySkills = cloudProfile.skills
+                        myEndorsements = cloudProfile.endorsements
+                        myGender = cloudProfile.gender
+                        myAge = cloudProfile.age
+                        myInterests = cloudProfile.interests
+                        myDislikes = cloudProfile.dislikes
+                        myCity = cloudProfile.city
+                        myCountry = cloudProfile.country
+                        myArea = cloudProfile.area
+                        myEmail = cloudProfile.email
+                        myImageUrl = cloudProfile.imageUrl
+                        myResumeUrl = cloudProfile.resumeUrl
+                        myResumeName = cloudProfile.resumeName
+                    } else {
+                        saveProfileStateToCloud()
+                    }
+                    
+                    // Analytics Event: Sign Up
+                    com.example.network.FirebaseSyncService.trackSignUp(myEmail, "google")
+
+                    isVerifyingOtp = false
+                    onboardingPassed = true
+                    currentTab = 0
+                    loginError = null
+                }
+                is com.example.network.AuthResult.Error -> {
+                    isVerifyingOtp = false
+                    loginError = result.message
+                }
+            }
+        }
+    }
+
+    /**
+     * Firebase Authentication: Password Reset helper dispatch
+     */
+    fun requestPasswordReset() {
+        if (myEmail.isBlank()) {
+            loginError = "Please key in your contact email address first."
+            return
+        }
+        viewModelScope.launch {
+            val success = com.example.network.FirebaseSyncService.sendPasswordReset(myEmail)
+            if (success) {
+                loginError = "Account recovery dispatch success. Check your inbox!"
+            } else {
+                loginError = "Recovery request dispatch failed. Check network."
+            }
+        }
+    }
+
+    /**
+     * Terminate active sessions (Sign out)
+     */
+    fun logoutUser() {
+        com.example.network.FirebaseSyncService.signOut()
+        viewModelScope.launch(Dispatchers.IO) {
+            val db = AppDatabase.getDatabase(getApplication())
+            db.profileDao().deleteAll() // Clear local profiles on signout
+        }
+        // Restore fallback states
+        onboardingPassed = false
+        onboardingStep = 0
+        userInputOtpCode = ""
+        onboardingPassword = ""
+        termsAgreed = false
+        loginError = null
+        myImageUrl = "avatar"
+        myResumeUrl = ""
+        myResumeName = ""
+        uploadStatusMessage = null
+    }
+
+    /**
+     * GDPR - Permanent erasure and delete user account
+     */
+    fun deleteAccountPurge(onDone: () -> Unit) {
+        viewModelScope.launch {
+            isVerifyingOtp = true
+            val success = com.example.network.FirebaseSyncService.deleteUserAccount(getApplication(), myEmail)
+            isVerifyingOtp = false
+            if (success) {
+                logoutUser()
+                onDone()
+            } else {
+                loginError = "Failed to permanently purge credentials. Re-authenticate first."
+            }
+        }
+    }
+
+    /**
+     * Profiles: Firestore Profile Save and Load
+     */
+    fun saveProfileStateToCloud() {
+        viewModelScope.launch {
+            val profile = Profile(
+                id = 99999L,
+                name = myName,
+                headline = myHeadline,
+                company = myCompany,
+                bio = myBio,
+                imageUrl = myImageUrl,
+                verified = true,
+                skills = mySkills,
+                endorsements = myEndorsements,
+                companyRole = "Developer",
+                gender = myGender,
+                age = myAge,
+                interests = myInterests,
+                dislikes = myDislikes,
+                city = myCity,
+                country = myCountry,
+                area = myArea,
+                email = myEmail,
+                resumeUrl = myResumeUrl,
+                resumeName = myResumeName
+            )
+            // Save local Room cache
+            repository.insertProfile(profile)
+            // Sync to firestore cloud profiles /{email}
+            com.example.network.FirebaseSyncService.syncProfileToCloud(getApplication(), profile)
+            
+            // Analytics Event: Profile Complete
+            com.example.network.FirebaseSyncService.trackProfileComplete(myEmail, myName)
+        }
+    }
+
+    /**
+     * Upload Profile Photo byte array to Firebase Storage and update states
+     */
+    fun uploadProfilePhoto(bytes: ByteArray) {
+        viewModelScope.launch {
+            isUploadingFile = true
+            uploadStatusMessage = "Uploading profile photo..."
+            val downloadUrl = com.example.network.FirebaseSyncService.uploadProfilePhoto(myEmail, bytes)
+            isUploadingFile = false
+            if (downloadUrl != null) {
+                myImageUrl = downloadUrl
+                uploadStatusMessage = "Profile photo uploaded successfully!"
+                // Save immediately to Cloud and Room cache
+                saveProfileStateToCloud()
+            } else {
+                uploadStatusMessage = "Failed to upload profile photo to cloud storage."
+            }
+        }
+    }
+
+    /**
+     * Upload Resume byte array to Firebase Storage and update states
+     */
+    fun uploadResumeFile(fileName: String, bytes: ByteArray) {
+        viewModelScope.launch {
+            isUploadingFile = true
+            uploadStatusMessage = "Uploading resume '$fileName'..."
+            val downloadUrl = com.example.network.FirebaseSyncService.uploadResume(myEmail, fileName, bytes)
+            isUploadingFile = false
+            if (downloadUrl != null) {
+                myResumeUrl = downloadUrl
+                myResumeName = fileName
+                uploadStatusMessage = "Resume '$fileName' uploaded successfully!"
+                // Save immediately to Cloud and Room cache
+                saveProfileStateToCloud()
+            } else {
+                uploadStatusMessage = "Failed to upload resume to cloud storage."
+            }
         }
     }
 
@@ -178,6 +485,10 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     // Connect (Swipe Right)
     fun swipeRight(profile: Profile) {
         viewModelScope.launch(Dispatchers.IO) {
+            // Track events
+            com.example.network.FirebaseSyncService.trackSwipeRight(profile.name, profile.headline)
+            com.example.network.FirebaseSyncService.trackMatchCreated(profile.name)
+
             // Set matchStatus = 1 (Matched/Connected)
             val updated = profile.copy(matchStatus = 1)
             repository.updateProfile(updated)
@@ -223,7 +534,11 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     // Job application toggle
     fun toggleApplyJob(job: Job) {
         viewModelScope.launch(Dispatchers.IO) {
-            repository.updateJob(job.copy(isApplied = !job.isApplied))
+            val nextState = !job.isApplied
+            repository.updateJob(job.copy(isApplied = nextState))
+            if (nextState) {
+                com.example.network.FirebaseSyncService.trackJobApplied(job.title, job.company)
+            }
         }
     }
 
@@ -311,6 +626,9 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     fun sendMessage(text: String) {
         val target = activeChatProfile ?: return
         if (text.isBlank()) return
+
+        // Track Event: Message Sent
+        com.example.network.FirebaseSyncService.trackMessageSent(target.name, text.length)
 
         viewModelScope.launch(Dispatchers.IO) {
             // Save user message

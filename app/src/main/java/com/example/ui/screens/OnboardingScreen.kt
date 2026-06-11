@@ -90,9 +90,10 @@ fun OnboardingScreen(viewModel: NetworkingViewModel) {
 
 @Composable
 fun StepWelcome(viewModel: NetworkingViewModel) {
+    val focusManager = LocalFocusManager.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(
-            imageVector = Icons.Default.Lock,
+            imageVector = if (viewModel.isLoginMode) Icons.Default.AccountCircle else Icons.Default.Lock,
             contentDescription = "Security lock",
             tint = PrimaryNeon,
             modifier = Modifier
@@ -100,7 +101,7 @@ fun StepWelcome(viewModel: NetworkingViewModel) {
                 .padding(bottom = 16.dp)
         )
         Text(
-            text = "Verified Professional Identity",
+            text = if (viewModel.isLoginMode) "Log In to Align" else "Verified Professional Identity",
             color = TextPrimary,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
@@ -108,29 +109,153 @@ fun StepWelcome(viewModel: NetworkingViewModel) {
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "To eliminate spam and foster high-trust peer connections, Align enforces One-Time Code 2FA and verified company badges.",
+            text = if (viewModel.isLoginMode) 
+                "Access your secure cryptographic professional profile and connect with verified peers."
+                else "To eliminate spam and foster high-trust peer connections, Align enforces One-Time Code 2FA and verified company badges.",
             color = TextSecondary,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
             lineHeight = 18.sp
         )
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
-        Button(
-            onClick = { viewModel.onboardingStep = 1 },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .testTag("get_started_onboarding_btn"),
-            colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon, contentColor = Color.Black),
-            shape = RoundedCornerShape(26.dp)
-        ) {
-            Text("Create Account", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        if (viewModel.isLoginMode) {
+            // LOGIN INPUT FORM
+            OutlinedTextField(
+                value = viewModel.myEmail,
+                onValueChange = { viewModel.myEmail = it },
+                label = { Text("Contact Email") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PrimaryNeon,
+                    unfocusedBorderColor = BorderNeon,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+                    .testTag("login_email_input")
+            )
+
+            OutlinedTextField(
+                value = viewModel.onboardingPassword,
+                onValueChange = { viewModel.onboardingPassword = it },
+                label = { Text("Secure Password") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PrimaryNeon,
+                    unfocusedBorderColor = BorderNeon,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
+                    .testTag("login_password_input")
+            )
+
+            if (viewModel.isVerifyingOtp) {
+                CircularProgressIndicator(color = PrimaryNeon, modifier = Modifier.size(28.dp).padding(vertical = 8.dp))
+            } else {
+                Button(
+                    onClick = { viewModel.loginUserAccount() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("login_submit_btn"),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon, contentColor = Color.Black),
+                    shape = RoundedCornerShape(25.dp)
+                ) {
+                    Text("Secure Log In", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(onClick = { viewModel.requestPasswordReset() }) {
+                        Text("Reset Password", color = PrimaryNeon, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = { viewModel.isLoginMode = false }) {
+                        Text("Need Account? Sign Up", color = TextSecondary, fontSize = 12.sp)
+                    }
+                }
+            }
+        } else {
+            // SIGN UP ROOT (Create Account Option / Switcher to Login)
+            Button(
+                onClick = { viewModel.onboardingStep = 1 },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("get_started_onboarding_btn"),
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon, contentColor = Color.Black),
+                shape = RoundedCornerShape(25.dp)
+            ) {
+                Text("Create Account", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Google Sign-In Button integration
+            OutlinedButton(
+                onClick = { viewModel.completeGoogleSignIn("mock_google_id_token_align_9735") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("google_sign_in_btn"),
+                border = BorderStroke(1.dp, BorderNeon),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                shape = RoundedCornerShape(25.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Google icon style placeholder
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .background(Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("G", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Continue with Google", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { viewModel.isLoginMode = true }) {
+                    Text("Already registered? Log In", color = PrimaryNeon, fontSize = 12.sp)
+                }
+                TextButton(onClick = { viewModel.onboardingPassed = true }) {
+                    Text("Bypass as Guest", color = TextSecondary, fontSize = 12.sp)
+                }
+            }
         }
-        
-        Spacer(modifier = Modifier.height(12.dp))
-        TextButton(onClick = { viewModel.onboardingPassed = true }) {
-            Text("Bypass / Continue as Guest", color = TextSecondary)
+
+        if (viewModel.loginError != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = viewModel.loginError ?: "",
+                color = PinkNeon,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -194,6 +319,28 @@ fun StepDetails(viewModel: NetworkingViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 12.dp)
+        )
+
+        OutlinedTextField(
+            value = viewModel.onboardingPassword,
+            onValueChange = { viewModel.onboardingPassword = it },
+            label = { Text("Secure password (Min 6 chars)") },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) }),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = PrimaryNeon,
+                unfocusedBorderColor = BorderNeon,
+                focusedLabelColor = PrimaryNeon,
+                unfocusedLabelColor = TextSecondary,
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp)
+                .testTag("register_password_input")
         )
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
