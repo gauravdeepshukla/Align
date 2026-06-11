@@ -1,0 +1,6 @@
+{
+  "name": "Align",
+  "description": "Premium professional networking & career mentorship with swipe-to-connect and AI-driven networking prompts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
