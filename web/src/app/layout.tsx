@@ -12,11 +12,11 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" className="dark scroll-smooth">
+    <html lang="en" className="scroll-smooth">
       <head>
         <link rel="icon" href="/favicon.ico" sizes="any" />
       </head>
-      <body className="bg-background text-textPrimary select-none overflow-x-hidden">
+      <body className="bg-white text-slate-900 overflow-x-hidden">
         {children}
       </body>
     </html>

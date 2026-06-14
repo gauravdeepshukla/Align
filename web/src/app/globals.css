@@ -3,9 +3,9 @@
 @tailwind utilities;
 
 :root {
-  --foreground-rgb: 244, 244, 246;
-  --background-start-rgb: 10, 10, 11;
-  --background-end-rgb: 10, 10, 11;
+  --foreground-rgb: 15, 23, 42; /* slate-900 */
+  --background-start-rgb: 255, 255, 255;
+  --background-end-rgb: 255, 255, 255;
 }
 
 body {
@@ -16,13 +16,8 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Custom glowing effects */
-.glow-primary {
-  box-shadow: 0 0 20px rgba(195, 255, 46, 0.15);
-}
-
 .text-gradient {
-  background: linear-gradient(135deg, #F4F4F6 50%, #A0A5B5 100%);
+  background: linear-gradient(135deg, #0F172A 40%, #475569 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
