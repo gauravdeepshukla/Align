@@ -80,6 +80,26 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AlignApp() {
     val viewModel: NetworkingViewModel = viewModel()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        android.util.Log.d("FCM", "POST_NOTIFICATIONS permission granted: $isGranted")
+    }
+
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val permissionCheck = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            )
+            if (permissionCheck != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        viewModel.registerFcmToken()
+    }
     
     if (!viewModel.onboardingPassed) {
         OnboardingScreen(viewModel = viewModel)
@@ -1525,12 +1545,30 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
     ) { uri: Uri? ->
         uri?.let {
             try {
+                val mimeType = context.contentResolver.getType(it) ?: ""
+                val fileName = getFileName(context, it) ?: "photo.jpg"
+                val extension = fileName.substringAfterLast('.', "").lowercase()
+                
+                val isImage = mimeType.startsWith("image/") || 
+                              listOf("jpg", "jpeg", "png", "webp").contains(extension)
+                if (!isImage) {
+                    viewModel.uploadStatusMessage = "Failed: Invalid format. Allowed image types: jpg, jpeg, png, webp"
+                    viewModel.failedUploadType = "photo"
+                    return@let
+                }
+                
                 context.contentResolver.openInputStream(it)?.use { inputStream ->
                     val bytes = inputStream.readBytes()
+                    if (bytes.size > 5 * 1024 * 1024) {
+                        viewModel.uploadStatusMessage = "Failed: Profile image exceeds 5MB."
+                        viewModel.failedUploadType = "photo"
+                        return@use
+                    }
                     viewModel.uploadProfilePhoto(bytes)
                 }
             } catch (e: Exception) {
                 Log.e("ProfileScreen", "Error reading photo bytes", e)
+                viewModel.uploadStatusMessage = "Failed: Unable to read file."
             }
         }
     }
@@ -1541,12 +1579,30 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
         uri?.let {
             val fileName = getFileName(context, it) ?: "resume.pdf"
             try {
+                val mimeType = context.contentResolver.getType(it) ?: ""
+                val extension = fileName.substringAfterLast('.', "").lowercase()
+                
+                val isDocument = mimeType == "application/pdf" || 
+                                 mimeType.contains("wordprocessingml") ||
+                                 listOf("pdf", "docx").contains(extension)
+                if (!isDocument) {
+                    viewModel.uploadStatusMessage = "Failed: Invalid format. Allowed resume types: pdf, docx"
+                    viewModel.failedUploadType = "resume"
+                    return@let
+                }
+
                 context.contentResolver.openInputStream(it)?.use { inputStream ->
                     val bytes = inputStream.readBytes()
+                    if (bytes.size > 10 * 1024 * 1024) {
+                        viewModel.uploadStatusMessage = "Failed: Resume exceeds 10MB."
+                        viewModel.failedUploadType = "resume"
+                        return@use
+                    }
                     viewModel.uploadResumeFile(fileName, bytes)
                 }
             } catch (e: Exception) {
                 Log.e("ProfileScreen", "Error reading resume bytes", e)
+                viewModel.uploadStatusMessage = "Failed: Unable to read file."
             }
         }
     }
@@ -1697,6 +1753,91 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
                             ProfileStatItem("Connecting Rate", "88%")
                             ProfileStatItem("Peer Commendations", "39")
                         }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        
+                        Button(
+                            onClick = {
+                                photoPickerLauncher.launch("image/*")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon, contentColor = Color.Black),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .testTag("profile_image_upload_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Upload Profile Image",
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("UPLOAD PROFILE IMAGE", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                        }
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = SurfaceDark,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, PrimaryNeon)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "Premium Star",
+                                tint = PrimaryNeon,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "ALIGN PRO MEMBERSHIP",
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                )
+                                Text(
+                                    text = "Unlock high-conviction job matching, unlimited huddles, and status badges.",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        
+                        Spacer(modifier = Modifier.height(14.dp))
+                        
+                        var isSubscribed by remember { mutableStateOf(false) }
+                        
+                        Button(
+                            onClick = {
+                                isSubscribed = true
+                                com.example.network.FirebaseSyncService.trackSubscriptionStarted("Pro Membership", 19.99)
+                                android.widget.Toast.makeText(context, "Pro Membership Activated! 🚀", android.widget.Toast.LENGTH_LONG).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isSubscribed) AccentEmerald else PrimaryNeon,
+                                contentColor = BackgroundDark
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp)
+                                .testTag("premium_upgrade_button")
+                        ) {
+                            Text(
+                                text = if (isSubscribed) "PRO ACTIVE ✔" else "UPGRADE FOR $19.99/mo",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp
+                            )
+                        }
                     }
                 }
             }
@@ -1833,15 +1974,32 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
 
                         if (viewModel.isUploadingFile) {
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                CircularProgressIndicator(color = PrimaryNeon, modifier = Modifier.size(24.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = viewModel.uploadStatusMessage ?: "Processing file...",
+                                        color = TextPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${viewModel.uploadProgress}%",
+                                        color = PrimaryNeon,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = viewModel.uploadStatusMessage ?: "Processing file...",
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { viewModel.uploadProgress / 100f },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = PrimaryNeon,
+                                    trackColor = Color.Gray.copy(alpha = 0.3f)
                                 )
                             }
                         } else {
@@ -1988,10 +2146,32 @@ fun ProfileScreen(viewModel: NetworkingViewModel) {
                             Text(
                                 text = msg,
                                 color = if (msg.contains("failed", true)) PinkNeon else PrimaryNeon,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center
                             )
+                        }
+
+                        if (viewModel.failedUploadType != null && !viewModel.isUploadingFile) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = { viewModel.retryUpload() },
+                                colors = ButtonDefaults.buttonColors(containerColor = PinkNeon, contentColor = Color.Black),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .testTag("retry_upload_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Retry upload action",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("RETRY FAILED UPLOAD", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

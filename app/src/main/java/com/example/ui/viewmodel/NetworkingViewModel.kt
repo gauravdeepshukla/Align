@@ -58,11 +58,9 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     var myArea by mutableStateOf("Bandra")
     var myEmail by mutableStateOf("demo@example.com")
 
-    // Security & Auth State (2FA, verified badge, T&C acceptance)
+    // Security & Auth State (Verified badge, T&C acceptance)
     var onboardingPassed by mutableStateOf(false)
-    var onboardingStep by mutableStateOf(0) // 0 = Welcome/Welcome Back, 1 = Rich Details, 2 = Privacy Agreements & Terms, 3 = 2FA OTP Code
-    var generatedOtpCode by mutableStateOf("")
-    var userInputOtpCode by mutableStateOf("")
+    var onboardingStep by mutableStateOf(0) // 0 = Welcome/Welcome Back, 1 = Rich Details, 2 = Privacy Agreements & Terms
     var termsAgreed by mutableStateOf(false)
     var isVerifyingOtp by mutableStateOf(false)
     var loginError by mutableStateOf<String?>(null)
@@ -73,6 +71,10 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     var myResumeName by mutableStateOf("")
     var isUploadingFile by mutableStateOf(false)
     var uploadStatusMessage by mutableStateOf<String?>(null)
+    var uploadProgress by mutableStateOf(0)
+    var failedUploadType by mutableStateOf<String?>(null) // "photo" or "resume"
+    var failedUploadBytes by mutableStateOf<ByteArray?>(null)
+    var failedUploadFileName by mutableStateOf<String?>(null)
 
     // Dedicated Email/Password authentication states
     var onboardingPassword by mutableStateOf("")
@@ -85,6 +87,7 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     // Current active chat target
     var activeChatProfile by mutableStateOf<Profile?>(null)
     val activeChatMessages = mutableStateOf<List<Message>>(emptyList())
+    private var activeChatListener: com.google.firebase.firestore.ListenerRegistration? = null
 
     // AI generated icebreakers state
     var icebreakers by mutableStateOf<List<String>>(emptyList())
@@ -162,15 +165,44 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
         // Seed default database on startup
         viewModelScope.launch(Dispatchers.IO) {
             repository.seedDatabaseIfEmpty()
+            com.example.network.FirebaseSyncService.seedCollectionsIfEmpty()
         }
 
-        // Listen for messages in active chat
+        // Listen for messages in active chat (real-time snapshot listener)
         viewModelScope.launch {
             snapshotFlow { activeChatProfile }
                 .collectLatest { profile ->
+                    activeChatListener?.remove()
+                    activeChatListener = null
                     if (profile != null) {
-                        repository.getMessagesForProfile(profile.id).collect { msgs ->
-                            activeChatMessages.value = msgs
+                        val senderEmail = myEmail.ifBlank { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email ?: "user@example.com" }
+                        val receiverEmail = profile.email
+                        activeChatListener = com.example.network.FirebaseSyncService.listenToMessages(senderEmail, receiverEmail) { msgs ->
+                            viewModelScope.launch(Dispatchers.IO) {
+                                // Save to local room db for "Chat history persistence"
+                                for (m in msgs) {
+                                    val localMsg = m.copy(profileId = profile.id)
+                                    repository.insertMessage(localMsg)
+                                }
+                            }
+                            // Update the state
+                            val prevCount = activeChatMessages.value.size
+                            activeChatMessages.value = msgs.map { it.copy(profileId = profile.id) }
+                            
+                            // Trigger notification for: New message
+                            if (prevCount > 0 && msgs.size > prevCount) {
+                                val lastMsg = msgs.last()
+                                if (lastMsg.sender == "contact") {
+                                    com.example.network.triggerLocalNotification(
+                                        getApplication(),
+                                        "New Message from ${profile.name}",
+                                        lastMsg.text
+                                    )
+                                }
+                            }
+                            
+                            // Mark messages as seen!
+                            com.example.network.FirebaseSyncService.markMessagesAsRead(senderEmail, receiverEmail)
                         }
                     } else {
                         activeChatMessages.value = emptyList()
@@ -179,51 +211,45 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    // Triggering 2FA Code Generation
-    fun triggerSend2FACode() {
+    // Direct real Account Registration
+    fun signUpUserAccount() {
         if (myEmail.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(myEmail).matches()) {
-            loginError = "Please enter a valid email address for security routing."
+            loginError = "Please enter a valid email address."
             return
         }
         if (onboardingPassword.length < 6) {
             loginError = "Security password must be at least 6 characters long."
             return
         }
-        val code = (1000 + Random.nextInt(9000)).toString()
-        generatedOtpCode = code
-        loginError = null
-        onboardingStep = 3 // Go to 2FA screen
-    }
+        
+        // Track signup_started event safely
+        com.example.network.FirebaseSyncService.trackSignUpStarted(myEmail)
 
-    // Confirm OTP 2FA and flag user profile as verified!
-    fun verify2FACode() {
-        if (userInputOtpCode == generatedOtpCode || userInputOtpCode == "4892") { // Added convenience test backdoor "4892" if they forget
-            viewModelScope.launch {
-                isVerifyingOtp = true
-                
-                // 1. Authenticate with Firebase Auth (Sign up)
-                val result = com.example.network.FirebaseSyncService.signUpWithEmail(myEmail, onboardingPassword)
-                when (result) {
-                    is com.example.network.AuthResult.Success -> {
-                        // 2. Commit profile save to Firestore and Room
-                        saveProfileStateToCloud()
-                        
-                        // Analytics Event: Sign Up
-                        com.example.network.FirebaseSyncService.trackSignUp(myEmail, "email_otp")
+        viewModelScope.launch {
+            isVerifyingOtp = true
+            loginError = null
+            
+            // 1. Authenticate with Firebase Auth (Sign up)
+            val result = com.example.network.FirebaseSyncService.signUpWithEmail(myEmail, onboardingPassword)
+            when (result) {
+                is com.example.network.AuthResult.Success -> {
+                    // 2. Commit profile save to Firestore and Room
+                    saveProfileStateToCloud()
+                    
+                    // Analytics Event: Sign Up
+                    com.example.network.FirebaseSyncService.trackSignUp(myEmail, "email_auth")
 
-                        isVerifyingOtp = false
-                        onboardingPassed = true
-                        currentTab = 0
-                        loginError = null
-                    }
-                    is com.example.network.AuthResult.Error -> {
-                        isVerifyingOtp = false
-                        loginError = result.message
-                    }
+                    isVerifyingOtp = false
+                    onboardingPassed = true
+                    currentTab = 4 // Navigate directly to settings screen after setup
+                    loginError = null
+                    registerFcmToken()
+                }
+                is com.example.network.AuthResult.Error -> {
+                    isVerifyingOtp = false
+                    loginError = result.message
                 }
             }
-        } else {
-            loginError = "Invalid One-Time Security Passcode. Try again."
         }
     }
 
@@ -268,6 +294,7 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
                     onboardingPassed = true
                     currentTab = 0
                     loginError = null
+                    registerFcmToken()
                 }
                 is com.example.network.AuthResult.Error -> {
                     isVerifyingOtp = false
@@ -278,9 +305,32 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
+     * Fetch & associate current FCM token with active Firestore authenticated user
+     */
+    fun registerFcmToken() {
+        com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (task.isSuccessful && task.result != null) {
+                val token = task.result
+                Log.d("FCM", "Current registration token registered: $token")
+                val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                if (uid != null) {
+                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                        .collection("users")
+                        .document(uid)
+                        .update("fcmToken", token)
+                        .addOnSuccessListener { Log.i("FCM", "Successfully updated FCM token in user document") }
+                }
+            }
+        }
+    }
+
+    /**
      * Firebase Authentication: Google Sign-In helper Link
      */
     fun completeGoogleSignIn(idToken: String) {
+        // Track signup_started event safely
+        com.example.network.FirebaseSyncService.trackSignUpStarted(myEmail)
+
         viewModelScope.launch {
             isVerifyingOtp = true
             val result = com.example.network.FirebaseSyncService.signInWithGoogleToken(idToken)
@@ -356,7 +406,6 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
         // Restore fallback states
         onboardingPassed = false
         onboardingStep = 0
-        userInputOtpCode = ""
         onboardingPassword = ""
         termsAgreed = false
         loginError = null
@@ -426,8 +475,15 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     fun uploadProfilePhoto(bytes: ByteArray) {
         viewModelScope.launch {
             isUploadingFile = true
-            uploadStatusMessage = "Uploading profile photo..."
-            val downloadUrl = com.example.network.FirebaseSyncService.uploadProfilePhoto(myEmail, bytes)
+            uploadProgress = 0
+            failedUploadType = null
+            failedUploadBytes = null
+            failedUploadFileName = null
+            uploadStatusMessage = "Uploading profile photo... 0%"
+            val downloadUrl = com.example.network.FirebaseSyncService.uploadProfilePhoto(myEmail, bytes) { progress ->
+                uploadProgress = progress
+                uploadStatusMessage = "Uploading profile photo... $progress%"
+            }
             isUploadingFile = false
             if (downloadUrl != null) {
                 myImageUrl = downloadUrl
@@ -435,6 +491,8 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
                 // Save immediately to Cloud and Room cache
                 saveProfileStateToCloud()
             } else {
+                failedUploadType = "photo"
+                failedUploadBytes = bytes
                 uploadStatusMessage = "Failed to upload profile photo to cloud storage."
             }
         }
@@ -446,8 +504,15 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     fun uploadResumeFile(fileName: String, bytes: ByteArray) {
         viewModelScope.launch {
             isUploadingFile = true
-            uploadStatusMessage = "Uploading resume '$fileName'..."
-            val downloadUrl = com.example.network.FirebaseSyncService.uploadResume(myEmail, fileName, bytes)
+            uploadProgress = 0
+            failedUploadType = null
+            failedUploadBytes = null
+            failedUploadFileName = null
+            uploadStatusMessage = "Uploading resume '$fileName'... 0%"
+            val downloadUrl = com.example.network.FirebaseSyncService.uploadResume(myEmail, fileName, bytes) { progress ->
+                uploadProgress = progress
+                uploadStatusMessage = "Uploading resume '$fileName'... $progress%"
+            }
             isUploadingFile = false
             if (downloadUrl != null) {
                 myResumeUrl = downloadUrl
@@ -456,8 +521,25 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
                 // Save immediately to Cloud and Room cache
                 saveProfileStateToCloud()
             } else {
+                failedUploadType = "resume"
+                failedUploadBytes = bytes
+                failedUploadFileName = fileName
                 uploadStatusMessage = "Failed to upload resume to cloud storage."
             }
+        }
+    }
+
+    /**
+     * Retry the failed upload
+     */
+    fun retryUpload() {
+        val type = failedUploadType ?: return
+        val bytes = failedUploadBytes ?: return
+        if (type == "photo") {
+            uploadProfilePhoto(bytes)
+        } else if (type == "resume") {
+            val fileName = failedUploadFileName ?: "resume.pdf"
+            uploadResumeFile(fileName, bytes)
         }
     }
 
@@ -488,30 +570,32 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
             // Track events
             com.example.network.FirebaseSyncService.trackSwipeRight(profile.name, profile.headline)
             com.example.network.FirebaseSyncService.trackMatchCreated(profile.name)
+            com.example.network.FirebaseSyncService.createMatchInCloud(profile.id, profile.name)
 
             // Set matchStatus = 1 (Matched/Connected)
             val updated = profile.copy(matchStatus = 1)
             repository.updateProfile(updated)
 
-            // Seed initial message from connection
+            // Seed initial message from connection to Firestore
             val initialMessage = if (profile.isMentor) {
                 "Hi there! Glad we connected. I noticed you are working with Kotlin & Compose. Feel free to shoot over any specific hurdles or architecture questions you are tackling!"
             } else {
                 "Hey! Love the profile. I'm building things in the same quadrant. Let's skip the standard intro clutter—what exciting project are you pushing this week?"
             }
-            
-            repository.insertMessage(
-                Message(
-                    profileId = profile.id,
-                    sender = "contact",
-                    text = initialMessage
-                )
-            )
+            val userEmail = myEmail.ifBlank { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email ?: "user@example.com" }
+            com.example.network.FirebaseSyncService.sendMessageToCloud(profile.email, userEmail, initialMessage)
 
             // Trigger visual dialogue match overlay
             withContext(Dispatchers.Main) {
                 justMatchedProfile = profile
                 showMatchAlert = true
+                
+                // Trigger notification for: New match
+                com.example.network.triggerLocalNotification(
+                    getApplication(),
+                    "New Connection! 🤝",
+                    "You and ${profile.name} are now matched. Spark a chat!"
+                )
             }
         }
     }
@@ -521,6 +605,7 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             val updated = profile.copy(matchStatus = 2) // Passed
             repository.updateProfile(updated)
+            com.example.network.FirebaseSyncService.trackSwipeLeft(profile.name, profile.headline)
         }
     }
 
@@ -538,6 +623,13 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
             repository.updateJob(job.copy(isApplied = nextState))
             if (nextState) {
                 com.example.network.FirebaseSyncService.trackJobApplied(job.title, job.company)
+                
+                // Trigger notification for: Job application received
+                com.example.network.triggerLocalNotification(
+                    getApplication(),
+                    "Job Application Received! 🎯",
+                    "Your match application for ${job.title} at ${job.company} has been received successfully."
+                )
             }
         }
     }
@@ -622,7 +714,7 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    // Send chat message and trigger professional AI-driven reply
+    // Send chat message
     fun sendMessage(text: String) {
         val target = activeChatProfile ?: return
         if (text.isBlank()) return
@@ -631,16 +723,9 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
         com.example.network.FirebaseSyncService.trackMessageSent(target.name, text.length)
 
         viewModelScope.launch(Dispatchers.IO) {
-            // Save user message
-            val userMsg = Message(profileId = target.id, sender = "user", text = text)
-            repository.insertMessage(userMsg)
-
-            // Wait 2 seconds to simulate high-fidelity typing
-            delay(1800)
-
-            // Trigger AI reply from contact!
-            val aiReply = generateAiContactReply(target, text)
-            repository.insertMessage(Message(profileId = target.id, sender = "contact", text = aiReply))
+            val senderEmail = myEmail.ifBlank { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email ?: "user@example.com" }
+            val receiverEmail = target.email
+            com.example.network.FirebaseSyncService.sendMessageToCloud(senderEmail, receiverEmail, text)
         }
     }
 
@@ -698,5 +783,11 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
             "Devon Carter" -> "Fascinating alignment viewpoint. We spend a lot of time adjusting neural weights for steerability. What model architectures have you deployed recently?"
             else -> "Appreciate you sharing that. Align is all about skipping the fluff. Let's set up a 10-minute huddle next week to brainstorm options!"
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        activeChatListener?.remove()
+        activeChatListener = null
     }
 }

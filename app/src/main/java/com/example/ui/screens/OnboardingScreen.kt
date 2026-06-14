@@ -233,18 +233,15 @@ fun StepWelcome(viewModel: NetworkingViewModel) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { viewModel.isLoginMode = true }) {
-                    Text("Already registered? Log In", color = PrimaryNeon, fontSize = 12.sp)
-                }
-                TextButton(onClick = { viewModel.onboardingPassed = true }) {
-                    Text("Bypass as Guest", color = TextSecondary, fontSize = 12.sp)
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = { viewModel.isLoginMode = true }) {
+                Text("Already registered? Log In", color = PrimaryNeon, fontSize = 12.sp)
             }
+        }
         }
 
         if (viewModel.loginError != null) {
@@ -551,9 +548,9 @@ fun StepAgreements(viewModel: NetworkingViewModel) {
         Button(
             onClick = {
                 if (viewModel.termsAgreed) {
-                    viewModel.triggerSend2FACode()
+                    viewModel.signUpUserAccount()
                 } else {
-                    viewModel.loginError = "You must agree to terms to generate your security 2FA code."
+                    viewModel.loginError = "You must agree to terms to create your account."
                 }
             },
             enabled = viewModel.termsAgreed,
@@ -563,7 +560,7 @@ fun StepAgreements(viewModel: NetworkingViewModel) {
             colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon, contentColor = Color.Black),
             shape = RoundedCornerShape(24.dp)
         ) {
-            Text("Agree & Request 2FA Code", fontWeight = FontWeight.Bold)
+            Text("Agree & Create Account", fontWeight = FontWeight.Bold)
         }
 
         if (viewModel.loginError != null) {
@@ -585,101 +582,17 @@ fun StepTwoFactor(viewModel: NetworkingViewModel) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(
             imageVector = Icons.Default.CheckCircle,
-            contentDescription = "Code sent",
+            contentDescription = "Complete",
             tint = PrimaryNeon,
             modifier = Modifier
                 .size(48.dp)
                 .padding(bottom = 8.dp)
         )
-
         Text(
-            text = "2FA verification",
+            text = "Verification Complete",
             color = TextPrimary,
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold
         )
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Text(
-            text = "Enter the 4-digit security token dispatched to: ${viewModel.myEmail}",
-            color = TextSecondary,
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Backdoor display code to let reviewer enter sandbox smoothly!
-        Surface(
-            color = PrimaryNeon.copy(alpha = 0.08f),
-            border = BorderStroke(1.dp, PrimaryNeon.copy(alpha = 0.25f)),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.padding(bottom = 20.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Info,
-                    contentDescription = "Simulated Device Code info",
-                    tint = PrimaryNeon,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "SANDBOX PASSCODE: ${viewModel.generatedOtpCode} (or use 4892)",
-                    color = PrimaryNeon,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-        }
-
-        OutlinedTextField(
-            value = viewModel.userInputOtpCode,
-            onValueChange = { viewModel.userInputOtpCode = it },
-            placeholder = { Text("Enter 4-digit code") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = PrimaryNeon,
-                unfocusedBorderColor = BorderNeon,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 18.dp),
-            singleLine = true,
-            textStyle = TextStyle(textAlign = TextAlign.Center, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = 2.sp)
-        )
-
-        if (viewModel.isVerifyingOtp) {
-            CircularProgressIndicator(color = PrimaryNeon, modifier = Modifier.size(28.dp))
-        } else {
-            Button(
-                onClick = { viewModel.verify2FACode() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon, contentColor = Color.Black),
-                shape = RoundedCornerShape(24.dp)
-            ) {
-                Text("Verify Profile Credentials", fontWeight = FontWeight.Bold)
-            }
-        }
-
-        if (viewModel.loginError != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = viewModel.loginError ?: "",
-                color = PinkNeon,
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
     }
 }

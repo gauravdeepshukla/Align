@@ -4,6 +4,7 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.roborazzi)
   alias(libs.plugins.secrets)
+  alias(libs.plugins.google.services)
 }
 
 android {
@@ -94,7 +95,9 @@ dependencies {
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.storage)
   implementation(libs.firebase.analytics)
-  implementation(libs.firebase.crashlytics)
+  implementation(libs.firebase.messaging)
+  // Disable Crashlytics to prevent startup crashes when Crashlytics plugin is not configured
+  // implementation(libs.firebase.crashlytics)
   implementation(libs.play.services.auth)
   implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
