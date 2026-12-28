@@ -311,7 +311,9 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
         com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
             if (task.isSuccessful && task.result != null) {
                 val token = task.result
-                Log.d("FCM", "Current registration token registered: $token")
+                if (com.example.BuildConfig.DEBUG) {
+                    Log.d("FCM", "Current registration token registered: $token")
+                }
                 val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
                 if (uid != null) {
                     com.google.firebase.firestore.FirebaseFirestore.getInstance()

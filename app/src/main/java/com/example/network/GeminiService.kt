@@ -64,7 +64,7 @@ object RetrofitClient {
 
     private val okHttpClient: OkHttpClient by lazy {
         val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
+            level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BODY else HttpLoggingInterceptor.Level.NONE
         }
         OkHttpClient.Builder()
             .connectTimeout(60, TimeUnit.SECONDS)
@@ -157,7 +157,9 @@ object GeminiClient {
                 if (list.size >= 2) return list
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            if (BuildConfig.DEBUG) {
+                android.util.Log.e("GeminiClient", "Error generating icebreakers", e)
+            }
         }
 
         return getFallbackIcebreakers(targetName, targetHeadline, targetSkills, isMentorConnection)
