@@ -320,9 +320,7 @@ object FirebaseSyncService {
     suspend fun signInWithGoogleToken(idToken: String): AuthResult = withContext(Dispatchers.IO) {
         try {
             if (idToken.startsWith("mock_")) {
-                // High-fidelity developer sandbox bypass so developers can test Google sign-in seamlessly in the builder preview
-                val mockEmail = "demo@example.com"
-                return@withContext AuthResult.Success(userId = "mock-google-uid-dev", email = mockEmail, idToken = "mock_token")
+                return@withContext AuthResult.Error("Google Sign-In is not configured in this build")
             }
             val credential = GoogleAuthProvider.getCredential(idToken, null)
             val result = auth.signInWithCredential(credential).await()

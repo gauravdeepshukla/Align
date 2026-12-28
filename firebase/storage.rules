@@ -12,7 +12,6 @@ service firebase.storage {
 
     match /users/{userId}/{allPaths=**} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && isOwner(userId);
     }
 
     match /users/{userId}/profile_photo.jpg {

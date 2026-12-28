@@ -25,7 +25,7 @@ import java.lang.Exception
 object FirebaseSyncService {
 
     private const val TAG = "FirebaseSync"
-    private const val PROJECT_ID = "align-production-4ea3"
+    private const val PROJECT_ID = "YOUR_FIREBASE_PROJECT_ID"
     private const val API_KEY = "YOUR_FIREBASE_API_KEY"
     private const val APPLICATION_ID = "YOUR_FIREBASE_APP_ID"
 
@@ -316,9 +316,7 @@ object FirebaseSyncService {
     suspend fun signInWithGoogleToken(idToken: String): AuthResult = withContext(Dispatchers.IO) {
         try {
             if (idToken.startsWith("mock_")) {
-                // High-fidelity developer sandbox bypass so developers can test Google sign-in seamlessly in the builder preview
-                val mockEmail = "demo@example.com"
-                return@withContext AuthResult.Success(userId = "mock-google-uid-dev", email = mockEmail, idToken = "mock_token")
+                return@withContext AuthResult.Error("Google Sign-In is not configured in this build")
             }
             val credential = GoogleAuthProvider.getCredential(idToken, null)
             val result = auth.signInWithCredential(credential).await()

@@ -56,7 +56,7 @@ class NetworkingViewModel(application: Application) : AndroidViewModel(applicati
     var myCity by mutableStateOf("Mumbai")
     var myCountry by mutableStateOf("India")
     var myArea by mutableStateOf("Bandra")
-    var myEmail by mutableStateOf("demo@example.com")
+    var myEmail by mutableStateOf("")
 
     // Security & Auth State (Verified badge, T&C acceptance)
     var onboardingPassed by mutableStateOf(false)
